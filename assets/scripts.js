@@ -2,7 +2,6 @@ window.onload = () => {
   const content = document.getElementById("exibir");
   const clear = () => (content.innerHTML = "");
   const erro = () => (content.innerHTML = "Error");
-  const operadores = document.querySelectorAll("operator");
 
   // Desligar calculadora
   function powerOff() {
@@ -36,7 +35,11 @@ window.onload = () => {
     const buttons = document.querySelectorAll(".number, .operator");
 
     buttons.forEach((btn) => {
-      btn.onclick = () => (content.innerHTML += btn.innerHTML);
+      btn.onclick = () => {
+        // começar de novo ao digitar sobre um erro
+        if (content.innerHTML === "Error") clear();
+        content.innerHTML += btn.innerHTML;
+      };
     });
   }
   displayContent();
@@ -47,27 +50,79 @@ window.onload = () => {
 
     backspace.onclick = () => {
       let conteudo = content.innerHTML;
-      content.innerHTML = conteudo.substring(conteudo.length - 1, 0);
+      // "Error" é apagado de uma vez
+      content.innerHTML =
+        conteudo === "Error" ? "" : conteudo.substring(conteudo.length - 1, 0);
     };
   }
   backspace();
+
+  // Avaliar expressão, tratando a porcentagem. Retorna null se o % for inválido
+  function avaliar(expressao) {
+    // remove zeros à esquerda: o eval leria 010 como octal (8)
+    const conteudo = expressao.replace(/(^|[^\d.])0+(?=\d)/g, "$1");
+
+    if (!conteudo.includes("%")) return eval(conteudo);
+
+    const numero = "-?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
+
+    // apenas o valor: 50% = 0.5
+    const simples = conteudo.match(new RegExp(`^(${numero})%$`));
+    if (simples) return simples[1] / 100;
+
+    // valor, operador e porcentagem no final: 200+10%
+    const composta = conteudo.match(
+      new RegExp(`^([^%]*[\\d.])\\s*([-+*/])\\s*(${numero})%$`)
+    );
+    if (!composta) return null;
+
+    const [, base, operador, taxa] = composta;
+
+    // soma e subtração: a porcentagem é calculada sobre o valor anterior
+    if (operador === "+" || operador === "-") {
+      const valor = eval(base);
+      return eval(`${valor}${operador} (${valor * taxa / 100})`);
+    }
+
+    // multiplicação e divisão: a porcentagem vale taxa / 100
+    // (dividir por 100 só no final evita resíduos como 3.5000000000000004)
+    return operador === "*"
+      ? eval(`${base}*(${taxa})/100`)
+      : eval(`${base}*100/(${taxa})`);
+  }
+
+  // Remover resíduos das casas decimais (0.1 + 0.2 = 0.30000000000000004)
+  const arredondar = (valor) =>
+    Number.isInteger(valor) ? valor : Number(valor.toPrecision(15));
+
+  // Avaliar o visor. Retorna null se a conta for incompleta ou inválida
+  function resolver(conteudo) {
+    // "//" seria lido pelo eval como comentário
+    if (conteudo.includes("//")) return null;
+
+    try {
+      const valor = avaliar(conteudo);
+      // só aceita números: eval("Error"), por exemplo, devolve uma função
+      // Number.isFinite também recusa a divisão por zero
+      return Number.isFinite(valor) ? arredondar(valor) : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
   // Calcular conteúdo
   function calc() {
     const resultado = document.getElementById("result-btn");
 
     resultado.onclick = () => {
-      let conteudo = content.innerHTML;
-      //retornar erro ao tentar porcentagem para floats incompletos
-      if (
-        conteudo.indexOf(".") + 1 == conteudo.indexOf("%") ||
-        conteudo.indexOf(".") - 1 == conteudo.indexOf("%")
-      ) {
+      if (!content.innerHTML) return;
+
+      const valor = resolver(content.innerHTML);
+
+      if (valor === null) {
         erro();
-      }
-      // se as validações estiverem ok, calcular o conteúdo innerHTML
-      else {
-        content.innerHTML = eval(conteudo);
+      } else {
+        content.innerHTML = valor;
       }
     };
   }
@@ -78,70 +133,63 @@ window.onload = () => {
     const sqrtBtn = document.getElementById("raizQuadrada");
 
     sqrtBtn.onclick = () => {
-      let conteudo = content.innerHTML;
+      if (!content.innerHTML) return;
 
-      if (conteudo) {
-        content.innerHTML = Math.sqrt(conteudo);
+      // resolve a conta antes de tirar a raiz
+      const valor = resolver(content.innerHTML);
+
+      if (valor === null || valor < 0) {
+        erro();
+      } else {
+        content.innerHTML = arredondar(Math.sqrt(valor));
       }
     };
   }
   squareRoot();
 
-  //
-  //
-  //
-  //
-  //
-  //
-  //
-  // Porcentagem
-  function percent() {
-    const percentBtn = document.getElementById("percent-btn");
+  // Memória (M+, M-, MRC)
+  function memory() {
+    let memoria = 0;
+    let ultimoFoiMrc = false;
+    const ligada = () => content.style.display === "block";
 
-    //retornar porcentagem do valor informado
-    operadores.forEach((operador) => {
-      let conteudo = content.innerHTML;
+    // somar (sinal = 1) ou subtrair (sinal = -1) o valor do visor na memória
+    function acumular(sinal) {
+      if (!ligada() || !content.innerHTML) return;
 
-      if (
-        conteudo.includes(operador.innerHTML) &&
-        conteudo.includes("%") &&
-        conteudo.indexOf("%") == conteudo.length - 1
-      ) {
-        let valor = conteudo.substring(
-          conteudo.indexOf("%"),
-          conteudo.lastIndexOf(operador.innerHTML) + 1
-        );
-        let calcPercent = valor / 100;
-        console.log(valor);
+      const valor = resolver(content.innerHTML);
+
+      if (valor !== null) {
+        memoria = arredondar(memoria + sinal * valor);
+        content.innerHTML = valor;
+      } else {
+        erro();
       }
+    }
+
+    document.getElementById("m-add").onclick = () => acumular(1);
+    document.getElementById("m-remove").onclick = () => acumular(-1);
+
+    // primeiro clique recupera a memória, o segundo seguido limpa
+    const mrc = document.getElementById("mrc");
+    mrc.onclick = () => {
+      if (!ligada()) return;
+
+      if (ultimoFoiMrc) {
+        memoria = 0;
+      } else if (/[-+*/]$/.test(content.innerHTML)) {
+        // o espaço evita "--" quando a memória é negativa
+        content.innerHTML += memoria < 0 ? ` ${memoria}` : memoria;
+      } else {
+        content.innerHTML = memoria;
+      }
+      ultimoFoiMrc = !ultimoFoiMrc;
+    };
+
+    // qualquer outro botão interrompe a sequência do MRC
+    document.querySelector(".keyboard").addEventListener("click", (event) => {
+      if (event.target !== mrc) ultimoFoiMrc = false;
     });
   }
-
-  //
-  //
-  //
-  //
-  //
-  //
-  // function validacoes() {
-  //   const conteudo = content.innerHTML;
-
-  //   if (conteudo.indexOf("%") !== conteudo.length - 1) {
-  //     erro();
-  //   }
-
-  //   operadores.forEach((operador) => {
-  //     //retornar porcentagem do valor informado
-  //     if (
-  //       conteudo.includes(operador.innerHTML) &&
-  //       conteudo.includes("%") &&
-  //       conteudo.indexOf("%") == conteudo.length - 1
-  //     ) {
-  //       let valor = conteudo.substring(
-  //         conteudo.indexOf("%"),
-  //         conteudo.lastIndexOf(operador.innerHTML) + 1
-  //       );
-  //       let calcPercent = valor / 100;
-  //     }
-  //   });
+  memory();
 };
